@@ -1,195 +1,84 @@
-# Sistema de Telemetría y Monitoreo de Cadena de Custodia (IoT)
+# SafeBoxTravel
 
-Sistema de monitoreo en tiempo real diseñado para la supervisión de paquetes y procesos de logística crítica.
+Sistema de monitoreo IoT para supervisar las condiciones de paquetes en tiempo real. Un ESP32 envía telemetría por MQTT; el backend la clasifica, almacena y transmite al dashboard. Las lecturas críticas también pueden generar alertas por Telegram.
 
-El sistema utiliza un **ESP32** equipado con sensores para recopilar información de telemetría y transmitirla mediante **MQTT** a un broker **Mosquitto**. Los datos son procesados por un backend desarrollado con **FastAPI** y enviados en tiempo real mediante **WebSockets** a un dashboard web interactivo.
+## ¿Qué hace?
 
----
+- Recibe temperatura, humedad e impacto desde el ESP32.
+- Clasifica las lecturas con un modelo Random Forest.
+- Guarda la telemetría en SQLite.
+- Actualiza el dashboard mediante WebSockets.
+- Envía alertas de Telegram cuando la clasificación es crítica.
+- Permite enviar comandos al dispositivo desde el dashboard.
 
-## Arquitectura del Sistema
+## Componentes utilizados
 
-```text
-┌─────────────────────────┐
-│    ESP32 + Sensores     │
-│                         │
-│  - DHT11 / DHT22        │
-│  - MPU6050               │
-└────────────┬────────────┘
-             │
-             │ MQTT
-             │ Puerto 1883
-             ▼
-┌─────────────────────────┐
-│   Mosquitto Broker      │
-└────────────┬────────────┘
-             │
-             │ Paho MQTT
-             ▼
-┌─────────────────────────┐
-│     Backend FastAPI     │
-│                         │
-│  - Procesamiento        │
-│  - WebSockets           │
-│  - Persistencia         │
-└───────┬─────────┬───────┘
-        │         │
-        │         ▼
-        │   ┌──────────────┐
-        │   │ Base de Datos│
-        │   └──────────────┘
-        │
-        │ WebSocket
-        │ Puerto 8000
-        ▼
-┌─────────────────────────┐
-│    Dashboard Web        │
-│                         │
-│  HTML / CSS / JavaScript│
-│  Chart.js / DOM API     │
-└─────────────────────────┘
+### Hardware
+
+- ESP32
+- Sensor de temperatura y humedad
+- Sensor MPU6050
+
+### Software e infraestructura
+
+- Python y FastAPI
+- Mosquitto y MQTT
+- Modelo Random Forest
+- SQLite
+- Dashboard en HTML, CSS y JavaScript
+- Telegram Bot API
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    ESP32["ESP32 y sensores"] -->|"MQTT: paqueteria/telemetria"| MQTT["Mosquitto"]
+    MQTT -->|"Paho MQTT"| API["FastAPI"]
+    API --> RF["Clasificación Random Forest"]
+    RF --> DB[("SQLite")]
+    RF -->|"WebSocket: /ws/telemetria"| WEB["Dashboard: index.html"]
+    RF -->|"Cuando la clase es crítica"| TG["Telegram"]
+
+    WEB -->|"Comandos por WebSocket"| API
+    API -->|"MQTT: dispositivos/esp32/control"| MQTT
+    MQTT -->|"Control"| ESP32
 ```
 
----
+## Flujo de telemetría
 
-## Tecnologías Utilizadas
+1. El ESP32 publica las lecturas en el tópico MQTT `paqueteria/telemetria`.
+2. Mosquitto entrega los mensajes al backend FastAPI mediante Paho MQTT.
+3. El backend clasifica cada lectura con el modelo Random Forest.
+4. La lectura se guarda en SQLite y se transmite al dashboard por WebSocket.
+5. Si la clasificación es crítica, el backend envía una alerta por Telegram, respetando el tiempo de espera configurado entre alertas.
 
-### Hardware / Firmware
-
-* **ESP32** — Wi-Fi y comunicación MQTT.
-* **DHT11 / DHT22** — Sensor de temperatura y humedad.
-* **MPU6050** — Acelerómetro y giroscopio.
-* **C++** — Lenguaje utilizado para el firmware.
-* **Arduino Framework**.
-* **PubSubClient** — Comunicación MQTT.
-* **ArduinoJson** — Procesamiento de datos JSON.
-
-### Broker MQTT
-
-* **Eclipse Mosquitto**
-* **MQTT**
-* Puerto utilizado: `1883`
-
-### Backend
-
-* **Python 3.10+**
-* **FastAPI**
-* **Uvicorn**
-* **Paho MQTT Client**
-* **WebSockets**
-
-### Frontend
-
-* **HTML5**
-* **CSS3**
-* **Tailwind CSS**
-* **JavaScript Vanilla**
-* **WebSockets**
-* **Chart.js**
-* **DOM API**
-
-### Persistencia
-
-* Base de datos para almacenar la información de telemetría recibida por el backend.
-
----
-
-# Flujo de Datos
-
-El sistema sigue el siguiente flujo:
-
-1. Los sensores conectados al **ESP32** recopilan información del paquete.
-2. El ESP32 procesa las lecturas y genera un payload en formato **JSON**.
-3. Los datos son publicados mediante **MQTT** en el tópico:
-
-```text
-paqueteria/telemetria
-```
-
-4. **Mosquitto** recibe y distribuye los mensajes MQTT.
-5. El backend **FastAPI**, mediante `paho-mqtt`, recibe los datos.
-6. El backend procesa y clasifica el estado de la telemetría.
-7. Los datos pueden almacenarse en la **base de datos**.
-8. FastAPI transmite las actualizaciones mediante **WebSockets**.
-9. El **dashboard web** recibe los datos en tiempo real y actualiza la información mostrada.
-
----
-
-# Estructura de Datos
-
-Los datos de telemetría se publican en el tópico:
-
-```text
-paqueteria/telemetria
-```
-
-El payload utilizado tiene la siguiente estructura:
+El backend espera las mediciones dentro del campo `data`:
 
 ```json
 {
-  "node_id": "ESP32_Logistica",
   "sequence_id": 1,
-  "timestamp_ms": 1700000000000,
-  "temperatura_c": 24.5,
-  "humedad_pct": 55.0,
-  "impacto_g": 1.02,
-  "estado": "Tránsito Seguro"
+  "data": {
+    "temperatura_c": 24.5,
+    "humedad_pct": 55.0,
+    "impacto_g": 1.02
+  }
 }
 ```
 
-## Descripción de los campos
+## Clasificación y alertas
 
-| Campo           | Tipo    | Descripción                                     |
-| --------------- | ------- | ----------------------------------------------- |
-| `node_id`       | String  | Identificador del dispositivo ESP32.            |
-| `sequence_id`   | Integer | Número consecutivo del mensaje enviado.         |
-| `timestamp_ms`  | Integer | Marca de tiempo en milisegundos.                |
-| `temperatura_c` | Float   | Temperatura registrada en grados Celsius.       |
-| `humedad_pct`   | Float   | Porcentaje de humedad registrado.               |
-| `impacto_g`     | Float   | Aceleración o impacto registrado en unidades G. |
-| `estado`        | String  | Estado actual de las condiciones del paquete.   |
+El modelo asigna una de estas clases:
 
----
+| Clase | Resultado |
+|---|---|
+| `0` | Tránsito seguro |
+| `1` | Manejo brusco (advertencia) |
+| `2` | Daño potencial (crítico) |
 
-# Clasificación de Estados
+Las alertas de Telegram se envían para la clase crítica. El tiempo de espera entre alertas se configura mediante `COOLDOWN_SEGUNDOS`.
 
-El sistema clasifica las condiciones del paquete utilizando los datos obtenidos de los sensores.
+## Dashboard
 
-| Estado                            | Condición                                                           |
-| --------------------------------- | ------------------------------------------------------------------- |
-| **Tránsito Seguro**               | Operación dentro de los parámetros normales.                        |
-| **Manejo Brusco (Caída)**         | Impacto superior a `2.5 G`.                                         |
-| **Exposición a Humedad Excesiva** | Humedad superior al `80%` o temperatura superior a `40 °C`.         |
-| **Daño Potencial**                | Combinación de un impacto fuerte y una condición climática extrema. |
+El dashboard está en `index.html` y se conecta al backend mediante WebSocket en `/ws/telemetria`. Es una página independiente: FastAPI expone la conexión de datos, pero no sirve directamente el archivo HTML.
 
----
-
-# Instalación y Configuración
-
-## 1. Configuración de Mosquitto
-
-Primero es necesario configurar el broker **Mosquitto** para aceptar conexiones desde la red.
-
-En el archivo `mosquitto.conf`:
-
-```conf
-listener 1883
-allow_anonymous true
-```
-
-> **Nota:** `allow_anonymous true` se utiliza para facilitar las pruebas en un entorno local. Para un entorno de producción se recomienda utilizar autenticación y configuraciones de seguridad adecuadas.
-
-Para iniciar Mosquitto utilizando esta configuración:
-
-```bash
-mosquitto -c mosquitto.conf -v
-```
-
----
-
-# 2. Configuración del Backend FastAPI
-
-Clona el repositorio:
-
-```bash
-git clone https://github.com/tu-usuario/tu-repositorio.git
-```
+El dashboard también permite enviar comandos al dispositivo. El backend los publica en el tópico MQTT `dispositivos/esp32/control`.
